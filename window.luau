@@ -24,29 +24,37 @@ end
 -- forward declaration: write result + sync snapshot + redraw (statusline section)
 local set_result_live: (id: string, result: store.Result) -> ()
 
-local function error_result(msg: string): store.Result
-	return { status = "error", lines = tern.json.array({}), updatedAt = os.time(), error = msg }
-end
-
--- retryable failure: keep the old data marked stale, or mark error without old data
-local function stale_result(id: string, msg: string, delay: number)
+-- Failure result. A failure never blanks the card: when an earlier success
+-- is on record its lines/windows/amount and updatedAt ride along (status
+-- still "error" | "stale", so the badge and the ⚠ stay honest), and the
+-- error text says so. Without a record on file it is the bare error.
+local function failed_result(id: string, status: "error" | "stale", msg: string): store.Result
 	local prev = store.get_results()[id]
-	if prev ~= nil and prev.status == "ok" then
-		set_result_live(id, {
-			status = "stale",
+	if prev ~= nil and prev.kind ~= nil then
+		return {
+			status = status,
 			lines = prev.lines,
 			updatedAt = prev.updatedAt,
-			error = msg .. t("result.retryIn", delay),
+			error = msg .. t("result.lastGood"),
+			alert = prev.alert,
 			kind = prev.kind,
 			fiveHour = prev.fiveHour,
 			weekly = prev.weekly,
 			monthly = prev.monthly,
 			amount = prev.amount,
 			currency = prev.currency,
-		})
-	else
-		set_result_live(id, error_result(msg))
+		}
 	end
+	return { status = status, lines = tern.json.array({}), updatedAt = os.time(), error = msg }
+end
+
+local function error_result(id: string, msg: string): store.Result
+	return failed_result(id, "error", msg)
+end
+
+-- retryable failure: keep the old data marked stale, or mark error without old data
+local function stale_result(id: string, msg: string, delay: number)
+	set_result_live(id, failed_result(id, "stale", msg .. t("result.retryIn", delay)))
 end
 
 -- Seal the plaintext key the host block left in key_inbox into the system
@@ -306,7 +314,7 @@ local function refresh(force: boolean)
 			if p.enabled then
 				local adapter = providers.by_id(p.type)
 				if adapter == nil then
-					set_result_live(p.id, error_result(t("err.unknownProviderType", p.type)))
+					set_result_live(p.id, error_result(p.id, t("err.unknownProviderType", p.type)))
 					continue
 				end
 				if not force and (query.cached(p.id) ~= nil or query.backed_off(p.id)) then
@@ -314,11 +322,11 @@ local function refresh(force: boolean)
 				end
 				tern.secrets.get(secret_name(p.id)):next(function(key, err)
 					if err ~= nil then
-						set_result_live(p.id, error_result(t("err.readKey", err)))
+					set_result_live(p.id, error_result(p.id, t("err.readKey", err)))
 						return
 					end
 					if key == nil or key == "" then
-						set_result_live(p.id, error_result(t("err.noKey")))
+					set_result_live(p.id, error_result(p.id, t("err.noKey")))
 						return
 					end
 					query.fetch_quota(p.id, adapter, p.baseUrl, key, function(outcome)
@@ -328,7 +336,7 @@ local function refresh(force: boolean)
 						elseif outcome.class == "retryable" or outcome.class == "transient" then
 							stale_result(p.id, outcome.msg, query.note_failure(p.id))
 						else
-							set_result_live(p.id, error_result(outcome.msg))
+							set_result_live(p.id, error_result(p.id, outcome.msg))
 						end
 					end)
 				end)

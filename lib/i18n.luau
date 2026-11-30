@@ -37,6 +37,7 @@ local en: { [string]: string } = {
 	["result.noWindowData"] = "No window data",
 	["result.noBalanceData"] = "No balance data",
 	["result.retryIn"] = ", retrying in %ds",
+	["result.lastGood"] = ", showing the last successful result",
 	["money.fries"] = "%s fries",
 
 	-- query errors (window half)
